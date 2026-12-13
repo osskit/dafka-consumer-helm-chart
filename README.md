@@ -25,3 +25,18 @@ To uninstall the chart:
 ## Configuration
 
 To get an overview of the configurable and default Values check out the Chart specific [README](./charts/dafka-consumer/README.md).
+
+### Authenticate an HTTPS target with a workload token
+
+Set `image.tag` to a published Dafka Consumer version that supports `TARGET_BEARER_TOKEN_FILE`. Use the audience your target validates.
+
+```yaml
+target:
+  baseUrl: https://private-gateway.example.com
+  healthcheck: /healthcheck
+  bearerTokenProjection:
+    enabled: true
+    audience: https://private-gateway.example.com
+```
+
+The chart uses the configured HTTPS URL as-is and mounts a short-lived token for the Deployment's service account. Dafka reads the file for each callback and healthcheck so Kubernetes can rotate it.
