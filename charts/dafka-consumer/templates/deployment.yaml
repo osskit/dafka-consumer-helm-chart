@@ -1,4 +1,9 @@
 {{ if not .Values.disable }}
+{{- $targetToken := .Values.target.bearerTokenProjection }}
+{{- $kafkaSecretMount := and .Values.auth.enabled (not .Values.auth.saslPassword) }}
+{{- if and $targetToken.enabled (not (hasPrefix "https://" (.Values.target.baseUrl | default ""))) }}
+{{- fail "target.baseUrl must use HTTPS when target.bearerTokenProjection.enabled is true" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,13 +36,18 @@ spec:
         - name: {{ .Values.name | default .Release.Name }}-kafka-consumer
           image: {{ .Values.image.name }}:{{ .Values.image.tag }}
           imagePullPolicy: {{ .Values.image.imagePullPolicy | default "IfNotPresent" }}
-{{ if .Values.auth.enabled }}
-  {{ if not .Values.auth.saslPassword }}
+          {{- if or $kafkaSecretMount $targetToken.enabled }}
           volumeMounts:
+            {{- if $kafkaSecretMount }}
             - name: kafka-secrets-volume
               mountPath: /secrets-files
-  {{ end }}
-{{ end }}
+            {{- end }}
+            {{- if $targetToken.enabled }}
+            - name: target-bearer-token
+              mountPath: /var/run/secrets/dafka-target
+              readOnly: true
+            {{- end }}
+          {{- end }}
           ports:
             - containerPort: {{ .Values.port }}
               name: main
@@ -62,7 +72,12 @@ spec:
             - name: TARGET_PORT
               value: {{ .Values.target.port | squote }}
             {{ end }}
-            {{ if .Values.target.useK8sServiceHostName }}
+            {{ if $targetToken.enabled }}
+            - name: TARGET_BASE_URL
+              value: {{ .Values.target.baseUrl | quote }}
+            - name: TARGET_BEARER_TOKEN_FILE
+              value: /var/run/secrets/dafka-target/token
+            {{ else if .Values.target.useK8sServiceHostName }}
             - name: K8S_SERVICE_HOST_ENV_VAR
               value: {{ printf "%s_SERVICE_HOST" (.Values.target.k8sServiceHostName | default .Values.name | default .Release.Name | upper | replace "-" "_") }}
             {{ else }}
@@ -231,19 +246,24 @@ spec:
               port: {{ .Values.port }}
           resources:
 {{ toYaml .Values.resources | indent 12 }}
-{{ if .Values.auth.enabled }}
-  {{ if not .Values.auth.saslPassword }}
+      {{- if or $kafkaSecretMount $targetToken.enabled }}
       volumes:
+        {{- if $targetToken.enabled }}
+        - name: target-bearer-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ required "target.bearerTokenProjection.audience is required when enabled" $targetToken.audience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if $kafkaSecretMount }}
         - name: kafka-secrets-volume
           csi:
             driver: secrets-store.csi.k8s.io
             readOnly: true
             volumeAttributes:
-              {{- if .Values.auth.secretProviderClassName }}
-              secretProviderClass: {{ .Values.auth.secretProviderClassName }}
-              {{- else }}
-              secretProviderClass: {{ .Values.name | default .Release.Name }}-kafka-consumer
-              {{ end }}
-  {{ end }}
-{{ end }}
+              secretProviderClass: {{ .Values.auth.secretProviderClassName | default (printf "%s-kafka-consumer" (.Values.name | default .Release.Name)) }}
+        {{- end }}
+      {{- end }}
 {{ end }}
