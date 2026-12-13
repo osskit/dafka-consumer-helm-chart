@@ -45,6 +45,11 @@ target:
   k8sServiceHostName:
   # -- target healthcheck route
   healthcheck:
+  bearerTokenProjection:
+    # -- mount a projected service-account token for HTTPS target callbacks and health checks
+    enabled: false
+    # -- audience the HTTPS target expects
+    audience:
 
 startupProbe:
   failureThreshold: 10
